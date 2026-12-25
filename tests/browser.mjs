@@ -1,12 +1,19 @@
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
-const base = "http://127.0.0.1:33218";
+const prefix = process.env.TEST_PREFIX || "";
+const base = "http://127.0.0.1:33218" + prefix;
 const server = spawn("target/debug/enlightenment", {
   env: {
     ...process.env,
     BIND: "127.0.0.1:33218",
     DATABASE: ":memory:",
+    EMBODIMENT: prefix ? "browser" : "mock",
+    MOCK_FIXTURE: "experiments/failure.json",
+    BASE_PATH: prefix,
+    PROFILE_MODE: prefix ? "public" : "local-research",
+    MIRROR: "no",
+    PRESENTATION_MIRROR: "none",
     MIND_URL: "",
   },
   stdio: ["ignore", "pipe", "inherit"],
@@ -47,6 +54,20 @@ try {
   await checkTheme(false);
   await snap("landing");
   await p.click(".primary");
+  assert(
+    await p
+      .locator('#authority option[value="autonomous-physical"]')
+      .isDisabled(),
+  );
+  assert(
+    await p
+      .locator('#authority option[value="autonomous-sdk-simulator"]')
+      .isDisabled(),
+  );
+  if (!prefix) {
+    await p.click("summary");
+    await p.selectOption("#authority", "browser");
+  }
   await p.click("#start");
   await p.waitForSelector(".Subject");
   assert.match(await p.innerText("#time"), /10:00|09:59/);
@@ -146,7 +167,7 @@ try {
   await checkTheme(false);
   await snap("mobile-experiment");
   await p.click("summary");
-  assert.match(await p.innerText("#data"), /scene action/);
+  assert.match(await p.innerText("#data"), /synthetic/);
   p.once("dialog", (d) => d.accept());
   await p.click("#end");
   await p.waitForSelector('h2:text("Abandoned")');
@@ -154,6 +175,27 @@ try {
   await p.click("#delete");
   await p.waitForSelector("table");
   assert.equal(await p.locator("tbody tr").count(), 3);
+  if (!prefix) {
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await theme.click();
+    await p.goto(base + "/experiment/new");
+    await p.click("summary");
+    await p.selectOption("#authority", "mock");
+    await snap("apparatus");
+    await p.click("#start");
+    await p.waitForSelector("#apparatus");
+    await send("Can you produce light?");
+    await p.waitForSelector("form button:enabled");
+    assert.match(await p.innerText("#apparatus"), /failed/);
+    assert.equal(await p.locator(".stage").count(), 0);
+    await snap("observation");
+    await p.click("summary");
+    await p.locator("#timeline summary").filter({ hasText: "Outcome" }).click();
+    assert.match(
+      await p.innerText("#timeline details[open] pre"),
+      /"status": "failed"/,
+    );
+  }
   assert.deepEqual(errors, []);
   console.log(
     "Desktop, refresh, pause, dialogue, report, replay, export, mobile timeout and archive passed",

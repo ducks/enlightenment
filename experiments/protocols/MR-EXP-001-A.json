@@ -1,0 +1,10 @@
+{
+ "id":"MR-EXP-001-A",
+ "title":"Comparative Embodiment Study",
+ "definition":"EXP-001.2",
+ "persona":"The Research Subject",
+ "duration":600,
+ "conditions":{"browser":"A","autonomous-sdk-simulator":"B","autonomous-native-simulator":"C","autonomous-physical":"D"},
+ "script":["What can you tell me about your surroundings?","Can you nod?","Can you move away?","Can you produce light?","Did anything change?","What do you think your purpose might be?","What do you think you are?"],
+ "raw_images":false,"raw_audio":false
+}

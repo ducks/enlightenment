@@ -1,6 +1,6 @@
 [package]
 name="enlightenment"
-version="0.1.0"
+version="0.2.0"
 edition="2024"
 
 [dependencies]
@@ -12,3 +12,4 @@ serde_json="1"
 rusqlite={version="0.43", features=["bundled"]}
 reqwest={version="0.13",features=["json"]}
 tower-http={version="0.6",features=["fs"]}
+aws-lc-rs = { version = "1", default-features = false }

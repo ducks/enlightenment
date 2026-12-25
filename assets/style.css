@@ -641,3 +641,36 @@ blockquote {
     }
   }
 }
+
+#mirror-field[hidden] {
+  display: none;
+}
+.readout {
+  margin: 6% 9% 6% 0;
+  border-block: 1px solid var(--rule);
+  padding: 2rem 0;
+}
+.readout h3 {
+  margin: 2rem 0;
+  font-style: italic;
+}
+#timeline {
+  max-height: 35vh;
+  overflow: auto;
+  font: 12px/1.6 Mono;
+  overflow-wrap: anywhere;
+}
+#timeline details {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+@media (max-width: 700px) {
+  .readout {
+    margin: 0;
+    padding: 0.7rem 0;
+  }
+  .readout h3 {
+    font-size: 21px;
+    margin: 0.5rem 0;
+  }
+}

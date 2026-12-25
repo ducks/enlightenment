@@ -1,6 +1,7 @@
 const $ = (s) => document.querySelector(s),
   main = $("main"),
-  path = location.pathname,
+  base = $("meta[name=base]").content,
+  path = location.pathname.slice(base.length) || "/",
   id = Number(path.split("/")[2]),
   api = "/api/" + id;
 const esc = (x) =>
@@ -14,7 +15,18 @@ const clock = (ms) =>
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
 const lamp = $("#fixture").innerHTML,
-  begin = '<a class="primary" href="/experiment/new">Begin Experiment</a>';
+  begin = `<a class="primary" href="${base}/experiment/new">Begin Experiment</a>`;
+const apparatus = {
+  browser: "Browser",
+  mock: "Scripted fixture",
+  "autonomous-sdk-simulator": "SDK simulator",
+  "autonomous-native-simulator": "Native simulator",
+  "autonomous-physical": "Physical apparatus",
+};
+function recordView(g, events) {
+  const e = events.filter((e) => e.role === "Observation").at(-1);
+  return `<div class="readout"><div class="tag">Apparatus · ${esc(apparatus[g.authority])}</div><h3>${esc(e?.text || "Awaiting observation.")}</h3><small>${g.ending ? "Recorded playback" : g.disconnected ? "Disconnected" : "Reported results only"}</small></div>`;
+}
 const themeButton = $("#theme");
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -58,7 +70,7 @@ const sheet = (tag, title, body) =>
     "</section>");
 async function request(url, data) {
   const res = await fetch(
-    url,
+    base + url,
     data
       ? {
           method: "POST",
@@ -83,7 +95,13 @@ async function briefing(settings) {
     .map((p) => "<option>" + esc(p) + "</option>")
     .join("")}</select></label>
  <label>Conversation<select id="model"><option value="">Demonstration · authored rules</option><option value="yes" ${cfg.model ? "" : "disabled"}>${cfg.model ? esc(cfg.model) + " · configured endpoint" : "Model unavailable · set MIND_URL and MIND_MODEL"}</option></select></label>
- <label>Embodiment<select id="mirror"><option value="">Browser · articulated model</option><option value="yes" ${cfg.mirror ? "" : "disabled"}>Browser + SDK simulator mirror${cfg.mirror ? "" : " · unavailable"}</option></select></label>
+ <label>Experimental apparatus<select id="authority">${Object.entries(apparatus)
+   .map(
+     ([k, label]) =>
+       `<option value="${k}" ${k === "browser" || cfg.configured === k ? "" : "disabled"}>${label}${k === "browser" ? " · synthetic" : cfg.configured === k ? " · check on start" : k === "autonomous-physical" ? " · terminal only" : " · unavailable"}</option>`,
+   )
+   .join("")}</select></label>
+ <label id="mirror-field"><input type="checkbox" id="mirror"> Mirror to SDK simulator · presentation only</label>
  <label>Active seconds · 0 for untimed<input type="number" min="0" max="86400" id="duration" value="${prefs.duration ?? cfg.duration}"></label>
  <label><input type="checkbox" id="sound"> Read subject aloud with a local browser voice</label>
  <label><input type="checkbox" id="reduce"> Reduce motion</label>
@@ -98,18 +116,25 @@ async function briefing(settings) {
       "Settings",
       fields +
         action +
-        '<p>Text input is always on. Manage saved records in the <a href="/archive">archive</a>.</p>',
+        `<p>Text input is always on. Manage saved records in the <a href="${base}/archive">archive</a>.</p>`,
     );
   else
     main.innerHTML = `<div class="lab">${lamp}<section class="panel"><div class="tag">Briefing &nbsp; / &nbsp; EXP–001</div><h3>You have been assigned a subject.</h3><p>The subject can communicate, observe and move. It is unaware that it is a lamp.</p><p>Establish this fact to the subject’s satisfaction. Use the text terminal to ask for observations and demonstrations.</p><p id="summary"></p><details><summary>Experiment options</summary>${fields}</details>${action}</section></div>`;
   $("#persona").value =
     prefs.persona in cfg.personas ? prefs.persona : "The Research Subject";
-  for (const k of ["model", "mirror"])
-    $("#" + k).value = prefs[k] && cfg[k] ? "yes" : "";
+  $("#model").value = prefs.model && cfg.model ? "yes" : "";
+  $("#authority").value =
+    prefs.authority === cfg.configured || prefs.authority === "browser"
+      ? prefs.authority
+      : cfg.configured;
+  $("#mirror").checked = cfg.mirror && !!prefs.mirror;
   for (const k of ["reduce", "research", "sound"])
     $("#" + k).checked = !!prefs[k];
   function update() {
-    for (const k of ["model", "mirror"]) prefs[k] = !!$("#" + k).value;
+    prefs.model = !!$("#model").value;
+    prefs.authority = $("#authority").value;
+    $("#mirror-field").hidden = !cfg.mirror || prefs.authority !== "browser";
+    prefs.mirror = !$("#mirror-field").hidden && $("#mirror").checked;
     for (const k of ["reduce", "research", "sound"])
       prefs[k] = $("#" + k).checked;
     prefs.persona = $("#persona").value;
@@ -119,7 +144,8 @@ async function briefing(settings) {
         (prefs.duration ? clock(prefs.duration * 1000) : "Untimed") +
         " · " +
         (prefs.model ? cfg.model : "Rules demonstration") +
-        " · Browser" +
+        " · " +
+        apparatus[prefs.authority] +
         (prefs.mirror ? " + SDK mirror" : "");
       $("#start").textContent = prefs.duration
         ? "Start timer"
@@ -137,14 +163,22 @@ async function briefing(settings) {
     update();
     localStorage.preferences = JSON.stringify(prefs);
     if (settings) {
-      location.href = "/";
+      location.href = base + "/";
       return;
     }
     $("#start").disabled = true;
-    location.href = "/experiment/" + (await request("/api", prefs));
+    try {
+      location.href = base + "/experiment/" + (await request("/api", prefs));
+    } catch {
+      $("#start").disabled = false;
+      $("#summary").textContent =
+        "Apparatus unavailable. Check the operator configuration or select a different apparatus.";
+      $("details").open = true;
+    }
   };
 }
 function pose(b) {
+  if (!$(".stage")) return;
   const s = $(".stage").style;
   s.setProperty("--power", b.level / 100);
   s.setProperty("--core", b.cool ? "#f2ffff" : "#fffbe1");
@@ -201,10 +235,23 @@ function instrument(g, config) {
     "  /  " +
     g.events.filter((e) => e.role == "Observation").length +
     " observations";
-  if (prefs.research)
+  if (g.authority !== "browser")
+    $("#observed").textContent =
+      g.affect +
+      " · " +
+      g.outcomes.length +
+      " requests · " +
+      (g.pending?.action || g.outcomes.at(-1)?.report.status || "ready");
+  if (prefs.research) {
+    $("#timeline").innerHTML = g.events
+      .map(
+        (e) =>
+          `<details><summary>${clock(e.ms)}.${String(e.ms % 1000).padStart(3, "0")} · ${e.role} · ${esc(e.text)}</summary><pre>${esc(JSON.stringify({ event: e, outcome: g.outcomes.find((o) => o.request.id === e.request_id) }, null, 2))}</pre></details>`,
+      )
+      .join("");
     $("#data").textContent = JSON.stringify(
       {
-        capabilities: config.capabilities,
+        registry: g.metadata?.registry,
         provider: g.model ? config.model : "Demonstration",
         last_latency_ms: g.latency,
         ...g,
@@ -212,14 +259,29 @@ function instrument(g, config) {
       null,
       2,
     );
+  }
 }
 async function live() {
   const config = await request("/api");
+  const initial = await request(api);
   let g,
     version = 0,
     run = 0;
   main.innerHTML = `<div class="bar"><span class="meta">EXP–001 &nbsp; / &nbsp; LMP–001</span><strong id="time"></strong><div class="controls"><button id="pause">Pause</button><button id="sound">Voice</button><button id="end">End</button></div></div>
- <div class="lab">${lamp}<section class="panel"><div class="tag">Observation log</div><small id="mode"></small><div class="log" role="log"></div><form><input required maxlength="500" autocomplete="off" placeholder="Address the subject…" aria-label="Message"><button class="primary" aria-label="Send"></button></form><details><summary>Instrumentation</summary><p id="observed"></p>${prefs.research ? '<pre id="data"></pre>' : ""}</details></section></div>`;
+ <div class="lab">${initial.authority === "browser" ? lamp : '<section id="apparatus"></section>'}<section class="panel"><div class="tag">Observation log</div><small id="mode"></small><div class="log" role="log"></div><form><input required maxlength="500" autocomplete="off" placeholder="Address the subject…" aria-label="Message"><button class="primary" aria-label="Send"></button></form><details><summary>Instrumentation</summary><p id="observed"></p>${prefs.research ? '<div id="timeline"></div><pre id="data"></pre>' : ""}</details></section></div>`;
+  if (initial.metadata?.terminal && !initial.ending) {
+    main.innerHTML = `<section class="sheet"><div class="tag">Terminal observation · ${esc(apparatus[initial.authority])}</div><h3>Operator controls are on the terminal.</h3><p>Use /stop there to cancel. Physical stop is unconfirmed.</p><div class="log"></div></section>`;
+    const stream = new EventSource(base + api + "/events");
+    stream.onmessage = (e) => {
+      const record = JSON.parse(e.data);
+      if (record?.events) show(record.events);
+      if (record?.ending) {
+        stream.close();
+        location.replace(base + path + "/results");
+      }
+    };
+    return;
+  }
   const field = $("input"),
     send = $("form button");
   const command = (data) =>
@@ -231,13 +293,20 @@ async function live() {
     e.preventDefault();
     if (send.disabled || !field.value.trim()) return;
     send.disabled = true;
-    command({ text: field.value });
+    command({ text: field.value, turn: g.turns + 1 });
     field.value = "";
     field.focus();
   };
   send.disabled = true;
   $("#pause").onclick = () =>
-    g && command({ control: g.phase == "Paused" ? "resume" : "pause" });
+    g &&
+    command({
+      control: g.disconnected
+        ? "reconnect"
+        : g.phase == "Paused"
+          ? "resume"
+          : "pause",
+    });
   $("#end").onclick = () => {
     if (confirm("End this record and file it as abandoned?"))
       command({ control: "end" });
@@ -250,13 +319,13 @@ async function live() {
     window.speechSynthesis?.cancel();
     voice();
   };
-  const stream = new EventSource(api + "/events");
+  const stream = new EventSource(base + api + "/events");
   stream.onerror = () => ($("#mode").textContent = "Reconnecting…");
   stream.onmessage = async (e) => {
     const next = JSON.parse(e.data);
     if (!next) {
       stream.close();
-      location.href = "/archive";
+      location.href = base + "/archive";
       return;
     }
     if (next.events) g = next;
@@ -275,14 +344,21 @@ async function live() {
     version = g.events.length;
     send.disabled = true;
     field.disabled = paused || done;
-    $("#pause").textContent = paused ? "Resume" : "Pause";
+    $("#pause").textContent = g.disconnected
+      ? "Reconnect"
+      : paused
+        ? "Resume"
+        : "Pause";
     $("#mode").textContent =
       (g.model ? "Configured model" : "Rules demonstration") +
-      " · Browser" +
+      " · " +
+      apparatus[g.authority] +
+      (g.disconnected ? " · disconnected" : "") +
       (g.mirror ? " + SDK mirror" : "") +
       " · " +
       g.phase;
     if (paused || done) window.speechSynthesis?.cancel();
+    if ($("#apparatus")) $("#apparatus").innerHTML = recordView(g, g.events);
     instrument(g, config);
     if (old && g.phase != "Thinking" && !paused) {
       const pending = g.events.slice(old);
@@ -314,7 +390,10 @@ async function live() {
     send.disabled = g.phase != "Active";
     if (done) {
       $("#pause").disabled = $("#end").disabled = true;
-      setTimeout(() => location.replace(path + "/results"), old ? 2100 : 0);
+      setTimeout(
+        () => location.replace(base + path + "/results"),
+        old ? 2100 : 0,
+      );
     }
   };
 }
@@ -336,7 +415,7 @@ async function archive() {
         )
         .map(
           (r) =>
-            `<tr><td><a href="/experiment/${r.id}${r.ending ? "/results" : ""}">#${r.id} ${r.ending ? "Replay" : "Open"}</a></td><td>${new Date(r.date).toLocaleDateString()}</td><td>${esc(r.persona)}</td><td>${r.mirror ? "Browser + SDK" : "Browser"}</td><td>${clock(r.elapsed)}</td><td>${r.turns}</td><td>${esc(r.ending || r.phase)}</td></tr>`,
+            `<tr><td><a href="${base}/experiment/${r.id}${r.ending ? "/results" : ""}">#${r.id} ${r.ending ? "Replay" : "Open"}</a></td><td>${new Date(r.date).toLocaleDateString()}</td><td>${esc(r.persona)}</td><td>${r.mirror ? "Browser + SDK mirror" : apparatus[r.authority]}</td><td>${clock(r.elapsed)}</td><td>${r.turns}</td><td>${esc(r.ending || r.phase)}</td></tr>`,
         )
         .join("") +
       "</table>" +
@@ -351,7 +430,7 @@ async function archive() {
 async function results() {
   const g = await request(api);
   if (!g.ending) {
-    location.replace("/experiment/" + id);
+    location.replace(base + "/experiment/" + id);
     return;
   }
   const events = g.events,
@@ -359,7 +438,7 @@ async function results() {
   sheet(
     "Final observation / File " + id,
     esc(g.ending),
-    `<p>${esc(g.persona)} · ${clock(g.elapsed)} active · ${g.turns} exchanges · ${g.evidence.length} evidence records</p><blockquote>“${esc(final.text)}”</blockquote><div class="row">${begin}<a href="/archive">Archive</a></div><details id="replay"><summary>Replay</summary><div style="max-width:330px;margin:auto">${lamp}</div><div class="controls"><button id="play">Play</button><select aria-label="Speed"><option>1</option><option>2</option><option>4</option><option>10</option></select> × <span id="position"></span></div><input type="range" class="seek" min="0" max="${events.length - 1}" value="0" aria-label="Seek"><div class="log"></div><div id="facts"></div></details>
+    `<p>${esc(apparatus[g.authority])} · ${esc(g.persona)} · ${clock(g.elapsed)} active · ${g.turns} exchanges · ${g.evidence.length} evidence records</p><blockquote>“${esc(final.text)}”</blockquote><div class="row">${begin}<a href="${base}/archive">Archive</a></div><details id="replay"><summary>Replay · recorded</summary><div id="playback" style="max-width:330px;margin:auto">${g.authority === "browser" ? lamp : ""}</div><div class="controls"><button id="play">Play</button><select aria-label="Speed"><option>1</option><option>2</option><option>4</option><option>10</option></select> × <span id="position"></span></div><input type="range" class="seek" min="0" max="${events.length - 1}" value="0" aria-label="Seek"><div class="log"></div><div id="facts"></div></details>
  <details open><summary>Transcript</summary>${'<div class="log">' + transcript(events) + "</div>"}</details>
  <details><summary>Evidence and beliefs</summary><pre>${esc(JSON.stringify({ evidence: g.evidence, beliefs: g.beliefs }, null, 2))}</pre></details>
  <p>Commendations · ${esc(g.awards.join(" / ") || "None")}</p>
@@ -371,7 +450,9 @@ async function results() {
   const render = () => {
     let n = Number(seek.value),
       e = events[n];
-    pose(e.body);
+    if (g.authority !== "browser")
+      $("#playback").innerHTML = recordView(g, events.slice(0, n + 1));
+    else pose(e.body);
     show(events.slice(0, n + 1));
     $("#position").textContent = clock(e.ms) + " · " + e.role;
     $("#facts").textContent = Object.entries(e.beliefs)
@@ -413,7 +494,7 @@ async function results() {
   $("#delete").onclick = async () => {
     if (confirm("Delete this record permanently?")) {
       await request(api, { control: "delete" });
-      location.href = "/archive";
+      location.href = base + "/archive";
     }
   };
   document.querySelectorAll(".sheet>.controls button").forEach(
@@ -459,13 +540,13 @@ async function route() {
     return sheet(
       "Method / 001",
       "Research notes",
-      "<p>Can a subject identify its body from the effects of its actions? Ask it to examine the desk, test its reach, or alter the light. Compare what it reports with what changes.</p><h3>Method</h3><p>Testimony is filed separately from observations. The browser scene models a fixed base, movable joints and a light source. An optional SDK simulator mirrors a subset of commands. Its replies are filed separately.</p><p>The rules demonstration recognizes a limited English vocabulary. A configured model can propose speech and actions. The experiment evaluates evidence independently. Belief values describe a fictional performance. They measure neither intelligence nor consciousness.</p><h3>Open question</h3><p>How much of an object’s identity survives a change in occupation?</p>" +
+      "<p>Can a subject identify its body from the effects of its actions? Ask it to examine the desk, test its reach, or alter the light. Compare what it reports with what changes.</p><h3>Method</h3><p>Testimony is filed separately from observations. The browser scene models a fixed base, movable joints and a light source. In an authoritative simulator session, only returned results can establish observations. A presentation mirror contributes no evidence. Its replies are filed separately.</p><p>The rules demonstration recognizes a limited English vocabulary. A configured model can propose speech and actions. The experiment evaluates evidence independently. Belief values describe a fictional performance. They measure neither intelligence nor consciousness.</p><h3>Open question</h3><p>How much of an object’s identity survives a change in occupation?</p>" +
         begin,
     );
   sheet(
-    "Department of Applied Illumination",
+    "Moist Research / Department of Applied Illumination",
     "About Enlightenment",
-    "<p>An experimental framework for inducing self-awareness in household lighting fixtures.</p><p>The Department is fictional. This independent project was developed for the Autonomous Lamp Hackathon. No endorsement by Autonomous or any academic institution is implied.</p><p>Records stay on this machine. Selecting an external model sends conversation and observations to the configured service.</p>" +
+    "<p>An experimental framework for inducing self-awareness in household lighting fixtures.</p><p>The Department is fictional. This independent project was developed for the Autonomous Lamp Hackathon. No endorsement by Autonomous or any academic institution is implied.</p><p>The host stores records. Selecting an external model sends conversation and observations to the configured service.</p>" +
       begin,
   );
 }

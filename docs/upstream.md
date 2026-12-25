@@ -19,3 +19,21 @@ and published package at https://pypi.org/project/physical-ai-sdk/0.1.113rc15/ .
 | Unknown | Whether a competition entry may use a sidecar process, any restrictions on models, and whether the environment leaderboard is relevant. No official score was requested. |
 
 Useful source paths under the pinned tree include sdk/reference/topics.md, sdk/reference/services.md, sdk/guide/simulator-scenes.md, sdk/examples/new_gesture.py, os/crates/sim/README.md and os/docs/simulator-lamp.md. Prefer the crate README for implemented behavior. The design document includes proposals.
+
+## Second review · 25 December 2026
+
+Checked upstream HEAD 6db92402014eda5c0d35b8a047b1baf1cab3188d, installed Python 3.12 SDK 0.1.113rc15, and the official native rc4 Linux x64 bundle at 449ff9460e029c4ffeb8ffcdf91cce18e6594c44. Verified the archive against its release SHA-256. Bundle and sources stayed outside the repository.
+
+- Documented upstream in sdk/guide/README.md and sdk/guide/cli.md. After initial setup the app's Connect SDK switch controls a trusted-LAN WebSocket bridge. No pairing challenge on that SDK path. A person on the LAN may control or deploy to it. The separate paired control API has different permissions. No access to that route is required. Selection can nod the robot.
+- sdk/bridge/src/{version,wire,lib}.rs exposes name, run-specific sessionId, bus_root and sometimes robot_kind. Session ID is derived from startup time. It is neither a serial number nor authenticated identity. The SDK can infer a Lamp on older bridges. Our physical gate requires the actual field. The product service uses /run/pai-bus. Verify these assumptions on delivered firmware.
+- sdk/python/src/pai/client.py, sdk/reference/topics.md and sdk/reference/services.md define services(), topics(), server_info, latest(), listen(), gesture(), light() and say(). A gesture over event is stronger than sent. The SDK matches a ring claim against light/reached or light/outranked. The light/drawn topic describes current composite output and light/state describes the base setting. Neither is a calibrated environmental reading. body/limits and movement arbitration remain under platform control.
+- Documented upstream. voice/heard carries finalized or partial speech events. voice/say returns an outcome that can include refusal or mute. No exclusive assistant handoff or guaranteed hardware halt was established for this client. This application uses neither raw microphone streams nor a replacement assistant. eyes/light is optional mean image luma. The bridge never requests camera/jpeg.
+- Verified locally. Native kit service discovery showed body/mood, body/gaze, skills/list, voice/say, memory/call, actions/call and eyes/who, without sim/lamp. The native kit and Python simulator gave different light acknowledgements. Service names alone establish no permission, executable skill, lasting memory, real inference or deployment ability. See docs/capabilities.md for test scope.
+
+References
+
+https://github.com/autonomous-ai/physical-ai/blob/6db92402014eda5c0d35b8a047b1baf1cab3188d/sdk/guide/README.md
+
+https://github.com/autonomous-ai/physical-ai/blob/6db92402014eda5c0d35b8a047b1baf1cab3188d/sdk/reference/topics.md
+
+https://github.com/autonomous-ai/physical-ai/blob/6db92402014eda5c0d35b8a047b1baf1cab3188d/sdk/python/src/pai/client.py
