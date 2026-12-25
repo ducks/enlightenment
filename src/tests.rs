@@ -1,5 +1,5 @@
 use super::*;
-use body::Embodiment;
+use body::SyntheticScene;
 fn def() -> Definition {
     serde_json::from_str(include_str!("../experiments/001.json")).unwrap()
 }
@@ -11,6 +11,15 @@ async fn talk(g: &mut Game, words: &[&str]) {
         assert_eq!(g.phase, Phase::Active);
         g.begin(w);
         let p = Demo.propose(g, w, "").await.unwrap();
+        if let Some(a) = p.action {
+            let req = g.request(a, "demo");
+            let out = embodiment::Apparatus::connect(g.authority)
+                .await
+                .unwrap()
+                .resolve(req, 0, &mut g.body)
+                .await;
+            g.apply(out);
+        }
         g.respond(p, &def())
     }
 }
@@ -166,4 +175,92 @@ async fn alternate_records() {
         talk(&mut g, &inputs).await;
         assert_eq!(g.ending, title)
     }
+}
+
+#[test]
+fn legacy_records_restore_synthetically() {
+    let mut value = json!(new());
+    let record = value.as_object_mut().unwrap();
+    for key in [
+        "pending",
+        "authority",
+        "metadata",
+        "capabilities",
+        "outcomes",
+        "disconnected",
+    ] {
+        record.remove(key);
+    }
+    let g: Game = serde_json::from_value(value).unwrap();
+    assert_eq!(g.authority, Kind::Browser);
+    assert!(g.outcomes.is_empty());
+}
+#[test]
+fn late_or_misattributed_reports_are_ignored() {
+    use embodiment::*;
+    let mut g = new();
+    g.begin("light");
+    let req = g.request(body::Action::AdjustEmittedLight, "test");
+    let report = Report {
+        status: Status::Completed,
+        reading: Some(Reading::OutputActive),
+        level: Some(3),
+        luma: None,
+    };
+    let mut out = outcome(Kind::AutonomousPhysical, req, report, now(), Instant::now());
+    g.apply(out.clone());
+    assert!(!g.has("light"));
+    out.authority = Kind::Browser;
+    g.control("pause");
+    g.control("resume");
+    g.apply(out);
+    assert!(!g.has("light"));
+    assert_eq!(g.outcomes[0].report.status, Status::Cancelled)
+}
+#[test]
+fn physical_report_is_distinct_from_camera_and_testimony() {
+    use embodiment::*;
+    let mut g = new();
+    g.authority = Kind::AutonomousPhysical;
+    g.begin("The desk got brighter.");
+    assert_eq!(g.evidence[0].source, "testimony");
+    let req = g.request(body::Action::AdjustEmittedLight, "test");
+    let report = Report {
+        status: Status::Completed,
+        reading: Some(Reading::OutputActive),
+        level: Some(3),
+        luma: Some([80, 120]),
+    };
+    g.apply(outcome(g.authority, req, report, now(), Instant::now()));
+    assert_eq!(g.evidence[1].source, "device_report");
+    assert_eq!(g.evidence[2].source, "physical_sensor");
+    assert!(!g.has("surface_lit") && !g.has("desk") && !g.ready());
+    assert_eq!(g.evidence[1].action_id, g.evidence[2].action_id);
+}
+#[test]
+fn inconsistent_failure_never_establishes_success() {
+    use embodiment::*;
+    let mut g = new();
+    g.begin("light");
+    let req = g.request(body::Action::AdjustEmittedLight, "test");
+    let mut report = Report::empty(Status::Failed);
+    report.reading = Some(Reading::Illuminated);
+    g.apply(outcome(g.authority, req, report, now(), Instant::now()));
+    assert!(!g.has("light") && !g.has("surface_lit"));
+}
+#[test]
+fn opposing_observations_keep_their_origins() {
+    use embodiment::*;
+    let mut g = new();
+    g.authority = Kind::Mock;
+    g.capabilities.actions.push(body::Action::Presence);
+    for reading in [Reading::Present, Reading::Absent] {
+        g.begin("presence");
+        let req = g.request(body::Action::Presence, "test");
+        let mut report = Report::empty(Status::Completed);
+        report.reading = Some(reading);
+        g.apply(outcome(g.authority, req, report, now(), Instant::now()));
+    }
+    assert!(g.has("present") && g.has("absent"));
+    assert_eq!(g.evidence[1].contradicts.as_deref(), Some("present"));
 }

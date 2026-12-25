@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     CheckScene,
+    Presence,
+    OutputState,
     Down,
     Turn,
     Tilt,
@@ -30,12 +32,12 @@ impl Default for Body {
     }
 }
 
-pub trait Embodiment {
+pub trait SyntheticScene {
     fn capabilities(&self) -> &[Action];
-    fn perform(&mut self, a: Action) -> Result<(&'static str, &'static str), &'static str>;
+    fn perform(&mut self, a: Action) -> Result<crate::embodiment::Reading, &'static str>;
 }
 // Authoritative scene model. The browser renders the same state used by headless tests.
-impl Embodiment for Body {
+impl SyntheticScene for Body {
     fn capabilities(&self) -> &[Action] {
         use Action::*;
         &[
@@ -52,33 +54,34 @@ impl Embodiment for Body {
             Off,
         ]
     }
-    fn perform(&mut self, a: Action) -> Result<(&'static str, &'static str), &'static str> {
+    fn perform(&mut self, a: Action) -> Result<crate::embodiment::Reading, &'static str> {
         use Action::*;
         if !self.capabilities().contains(&a) {
             return Err("Unsupported action");
         }
         Ok(match a {
-            CheckScene => ("scene", "Environment reports a browser-rendered scene."),
+            Presence | OutputState => return Err("No presence sensor"),
+            CheckScene => crate::embodiment::Reading::Scene,
             Down => {
                 self.pose = a;
-                ("desk", "Head lowers toward a flat writing surface.")
+                crate::embodiment::Reading::Desk
             }
             TestReach => {
                 self.pose = Turn;
-                ("fixed", "Arm turns. Base remains fixed to the desk.")
+                crate::embodiment::Reading::Fixed
             }
             Off => {
                 self.level = 0;
-                ("off", "Output is off.")
+                crate::embodiment::Reading::Off
             }
             AdjustEmittedLight | Dim | Cool => {
                 self.level = if a == Dim { 26 } else { 86 };
                 self.cool = a == Cool;
-                ("light", "Emitted light illuminates the writing surface.")
+                crate::embodiment::Reading::Illuminated
             }
             _ => {
                 self.pose = a;
-                ("joint", "Head pivots at the joint.")
+                crate::embodiment::Reading::Joint
             }
         })
     }

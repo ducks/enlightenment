@@ -24,8 +24,22 @@ impl Mind for Demo {
         };
         let mut intent = Discuss;
         let mut action = None;
-        let ready = g.has("light") && (g.has("desk") || g.has("fixed"));
+        let ready = g.ready();
         let mut line = if has(
+            "output state|light state|light on now|is it on|check the light|is the light on",
+        ) {
+            action = Some(OutputState);
+            "I can check."
+        } else if has("presence|anyone here|anyone there|someone here|detect people") {
+            action = Some(Presence);
+            "I can check."
+        } else if g.has("reported_desk")
+            && has(
+                "desk is brighter|desk got brighter|desk looks brighter|desk lit up|illuminated the desk",
+            )
+        {
+            "I shall have to take your word for the desk. You have the better vantage point."
+        } else if has(
             "verify the simulation|check the simulation|test the simulation|check the environment|inspect the simulation|check your environment",
         ) {
             action = Some(CheckScene);
@@ -231,15 +245,15 @@ pub fn context(g: &Game, voice: &str) -> Value {
         .map(|e| (&e.role, &e.text))
         .collect::<Vec<_>>();
     lines.reverse();
-    json!({"voice_sample":voice,"affect":g.affect,"conversation":lines,"observations":g.evidence.iter().filter(|e|e.source=="scene action").map(|e|&e.observation).collect::<Vec<_>>()})
+    json!({"available":g.capabilities.actions,"voice_sample":voice,"affect":g.affect,"conversation":lines,"observations":g.evidence.iter().filter(|e|matches!(e.source.as_str(),"scene action"|"synthetic"|"simulator"|"fixture"|"device_report"|"physical_sensor")).map(|e|&e.observation).collect::<Vec<_>>()})
 }
-impl Mind for Endpoint {
-    async fn propose(&self, g: &Game, _: &str, voice: &str) -> Option<Proposal> {
+impl Endpoint {
+    async fn complete(&self, system: &str, input: Value) -> Option<String> {
         let mut request = self.client.post(&self.url);
         if let Ok(key) = env::var("MIND_KEY") {
             request = request.bearer_auth(key)
         }
-        let data = json!({"model":self.model,"max_tokens":300,"messages":[{"role":"system","content":include_str!("../templates/subject.txt")},{"role":"user","content":context(g,voice).to_string()}]});
+        let data = json!({"model":self.model,"max_tokens":300,"messages":[{"role":"system","content":system},{"role":"user","content":input.to_string()}]});
         let mut response = request
             .json(&data)
             .send()
@@ -255,8 +269,70 @@ impl Mind for Endpoint {
             buf.extend(chunk)
         }
         let v: Value = serde_json::from_slice(&buf).ok()?;
-        let p: Proposal =
-            serde_json::from_str(v["choices"][0]["message"]["content"].as_str()?).ok()?;
+        Some(v["choices"][0]["message"]["content"].as_str()?.to_owned())
+    }
+    // External reports have a closed factual vocabulary. The provider can choose
+    // the delivery, but cannot turn uncertainty into a successful demonstration.
+    pub async fn interpret(
+        &self,
+        g: &Game,
+        voice: &str,
+        report: &crate::embodiment::Report,
+    ) -> Option<String> {
+        let mut input = context(g, voice);
+        input["result"] = json!({"status":report.status,"observation":report.summary()});
+        let options = [
+            reaction(report),
+            format!("{} I shall record it that way.", report.summary()),
+        ];
+        input["responses"] = json!(options);
+        let data=self.complete("Choose the most appropriate response to the result in character. Return only a JSON integer, 0 or 1.",input).await?;
+        options
+            .get(serde_json::from_str::<usize>(&data).ok()?)
+            .cloned()
+    }
+}
+impl Mind for Endpoint {
+    async fn propose(&self, g: &Game, _: &str, voice: &str) -> Option<Proposal> {
+        let data = self
+            .complete(include_str!("../templates/subject.txt"), context(g, voice))
+            .await?;
+        let p: Proposal = serde_json::from_str(&data).ok()?;
         (!p.dialogue.trim().is_empty() && p.dialogue.len() < 1000).then_some(p)
     }
+}
+
+pub fn reaction(report: &crate::embodiment::Report) -> String {
+    use crate::embodiment::{Reading::*, Status::*};
+    match report.verified() {
+        Some(ReportedOn) => "The last reading says on. I cannot tell how recent it is.",
+        Some(ReportedOff) => "The last reading says off. I cannot tell how recent it is.",
+        Some(OutputActive) if report.luma.is_some_and(|[b, a]| a.saturating_sub(b) >= 5) => {
+            "The image became brighter. I cannot take all the credit."
+        }
+        Some(OutputActive) => {
+            "My output reports that it came on. Did anything change on your side?"
+        }
+        Some(Motion) => "I seem to have nodded. I hope that wasn't taken as agreement.",
+        Some(Present) => "I have a report of someone nearby. I cannot date it.",
+        Some(Absent) => "No one was reported. You will appreciate my reservations.",
+        Some(Brighter) => "There was a change in brightness. I may have been involved.",
+        Some(OutputInactive | Off) => "The output is reported off.",
+        Some(Illuminated) => "The surface appears brighter.",
+        Some(Desk) => "There appears to be a desk.",
+        Some(Fixed) => "My base stayed put.",
+        Some(Joint) => "I seem to have a joint.",
+        Some(Scene) => "This appears to be a simulation.",
+        None => match report.status {
+            Unsupported => "I don't appear to have a way to establish that.",
+            Accepted => "The request was accepted. Did anything happen?",
+            Failed => "That attempt failed. I should prefer to leave the question open.",
+            Rejected => "My request was declined. I wasn't expecting a second opinion.",
+            TimedOut => "I haven't heard back. I can't tell whether anything happened.",
+            Disconnected => "I've lost contact. I cannot account for the result.",
+            Partial => "I have only part of the result. It isn't enough.",
+            _ => "I attempted it. Did anything happen?",
+        },
+    }
+    .into()
 }

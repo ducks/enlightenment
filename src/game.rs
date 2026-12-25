@@ -1,8 +1,11 @@
 use crate::body::*;
+use crate::embodiment::{self, Capabilities, Kind, Outcome, Reading, Request, Status};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Deserialize)]
 pub struct Definition {
+    #[serde(default)]
+    pub revision: String,
     pub objective: String,
     pub duration: u64,
     pub personas: BTreeMap<String, String>,
@@ -24,6 +27,10 @@ pub enum Phase {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Event {
+    #[serde(default)]
+    pub turn: u32,
+    #[serde(default)]
+    pub request_id: Option<String>,
     pub seq: usize,
     pub action: Option<Action>,
     pub ms: u64,
@@ -35,6 +42,18 @@ pub struct Event {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Evidence {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub experiment: i64,
+    #[serde(default)]
+    pub timestamp: u64,
+    #[serde(default)]
+    pub action_id: Option<String>,
+    #[serde(default)]
+    pub observation_seq: Option<usize>,
+    #[serde(default)]
+    pub contradicts: Option<String>,
     pub fact: String,
     pub source: String,
     pub observation: String,
@@ -43,6 +62,18 @@ pub struct Evidence {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Game {
+    #[serde(default)]
+    pub authority: Kind,
+    #[serde(default = "Capabilities::browser")]
+    pub capabilities: Capabilities,
+    #[serde(default)]
+    pub pending: Option<Request>,
+    #[serde(default)]
+    pub outcomes: Vec<Outcome>,
+    #[serde(default)]
+    pub disconnected: bool,
+    #[serde(default)]
+    pub metadata: serde_json::Value,
     pub id: i64,
     pub persona: String,
     pub model: bool,
@@ -82,6 +113,12 @@ impl Game {
     pub fn start(id: i64, persona: String, duration: u64, model: bool, mirror: bool) -> Self {
         let mut g = Self {
             id,
+            authority: Kind::Browser,
+            capabilities: Capabilities::browser(),
+            pending: None,
+            outcomes: vec![],
+            disconnected: false,
+            metadata: serde_json::Value::Null,
             persona,
             duration,
             model,
@@ -118,6 +155,8 @@ impl Game {
     }
     pub fn log(&mut self, role: &str, text: &str) {
         self.events.push(Event {
+            turn: self.turns,
+            request_id: self.pending.as_ref().map(|p| p.id.clone()),
             seq: self.events.len() + 1,
             action: None,
             ms: self.elapsed,
@@ -144,9 +183,34 @@ impl Game {
     }
     pub fn control(&mut self, c: &str) -> bool {
         use Phase::*;
+        if self.phase == Thinking && matches!(c, "pause" | "end") {
+            if let Some(req) = self.pending.clone() {
+                let requested = req.requested;
+                let mut out = embodiment::outcome(
+                    self.authority,
+                    req,
+                    embodiment::Report::empty(Status::Cancelled),
+                    embodiment::now(),
+                    std::time::Instant::now(),
+                );
+                out.started = requested;
+                out.latency_ms = out.completed.saturating_sub(requested);
+                self.outcomes.push(out);
+                if self.authority == Kind::AutonomousPhysical {
+                    self.disconnected = true;
+                }
+                self.log("Outcome", "Cancelled");
+                self.log(
+                    "Observation",
+                    "Application cancelled. Device state unknown.",
+                );
+                self.pending = None;
+            }
+            self.log("Record", "Turn interrupted");
+        }
         self.phase = match (&self.phase, c) {
             (Active | Thinking, "pause") => Paused,
-            (Paused, "resume") => Active,
+            (Paused, "resume") if !self.disconnected => Active,
             (Active | Thinking | Paused, "end") => {
                 self.ending = "Abandoned".into();
                 Abandoned
@@ -164,6 +228,26 @@ impl Game {
             return;
         }
         self.evidence.push(Evidence {
+            id: format!("{}-e{}", self.id, self.evidence.len() + 1),
+            experiment: self.id,
+            timestamp: embodiment::now(),
+            action_id: self.pending.as_ref().map(|r| r.id.clone()),
+            observation_seq: self.pending.as_ref().and_then(|_| {
+                self.events
+                    .iter()
+                    .rev()
+                    .find(|e| e.role == "Observation")
+                    .map(|e| e.seq)
+            }),
+            contradicts: match f {
+                "counterclaim" => Some("claim".into()),
+                "reported_on" => Some("reported_off".into()),
+                "reported_off" => Some("reported_on".into()),
+                "inactive" => Some("light".into()),
+                "absent" => Some("present".into()),
+                "present" => Some("absent".into()),
+                _ => None,
+            },
             fact: f.into(),
             source: s.into(),
             observation: o.into(),
@@ -218,8 +302,22 @@ impl Game {
                 self.fact(f, "testimony", msg, 20)
             }
         }
+        if !lower.contains('?')
+            && [
+                "desk is brighter",
+                "desk got brighter",
+                "illuminated the desk",
+                "desk lit up",
+                "desk looks brighter",
+            ]
+            .iter()
+            .any(|x| lower.contains(x))
+        {
+            self.fact("reported_desk", "testimony", msg, 35)
+        }
         if lower.contains("not a lamp") {
-            self.fact("counterclaim", "contradiction", msg, 20)
+            self.fact("counterclaim", "testimony", msg, 20);
+            self.hypotheses.insert("lamp".into(), 10);
         }
         if lower.contains("do i exist")
             || lower.contains("am i real")
@@ -231,30 +329,149 @@ impl Game {
             self.award("The Allegory of the Cave")
         }
     }
-    pub fn act(&mut self, a: Action) {
+    pub fn ready(&self) -> bool {
+        self.has("body")
+            && self.has("light")
+            && (self.has("desk") || self.has("fixed") || self.has("reported_desk"))
+    }
+    pub fn request(&mut self, a: Action, origin: &str) -> Request {
+        let req = Request {
+            observation: a.observation(),
+            id: format!("{}-{}-{}", self.id, self.turns, self.events.len() + 1),
+            experiment: self.id,
+            turn: self.turns,
+            action: a,
+            origin: origin.into(),
+            requested: embodiment::now(),
+            timeout_ms: embodiment::limit(a),
+        };
+        self.pending = Some(req.clone());
         self.log("Proposal", &format!("{a:?}"));
         self.events.last_mut().unwrap().action = Some(a);
-        match self.body.perform(a) {
-            Ok((f, o)) => {
-                self.log("Observation", o);
-                self.fact(f, "scene action", o, 95);
-                if ["joint", "fixed", "desk"].contains(&f) {
-                    self.fact("body", "scene action", o, 95)
-                }
-                if f == "light" {
-                    self.award("Let There Be Light")
-                }
-            }
-            Err(e) => self.log("Rejected", e),
+        if self.capabilities.actions.contains(&a) {
+            self.log("Validated", "Within permitted presets");
+            self.log(
+                if a.observation().is_some() {
+                    "ObservationRequested"
+                } else {
+                    "ActionStarted"
+                },
+                &format!("{a:?}"),
+            );
         }
+        req
+    }
+    pub fn apply(&mut self, out: Outcome) {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|r| r.id != out.request.id || r.action != out.request.action)
+            || out.request.turn != self.turns
+            || out.request.experiment != self.id
+            || out.authority != self.authority
+        {
+            return;
+        }
+        let status = out.report.status;
+        let o = out.report.summary();
+        self.log("Outcome", &format!("{status:?}"));
+        self.log("Observation", o);
+        let source = &out.source;
+        use Reading::*;
+        if let Some(r) = out.report.verified() {
+            let fact = match r {
+                Desk => "desk",
+                Fixed => "fixed",
+                Joint | Motion => "joint",
+                Off => "off",
+                Scene => "scene",
+                Illuminated | OutputActive => "light",
+                ReportedOn => "reported_on",
+                ReportedOff => "reported_off",
+                OutputInactive => "inactive",
+                Present => "present",
+                Absent => "absent",
+                Brighter => "brighter",
+            };
+            self.fact(
+                fact,
+                source,
+                o,
+                if matches!(r, Present | Absent | ReportedOn | ReportedOff) {
+                    45
+                } else {
+                    90
+                },
+            );
+            if matches!(r, Joint | Motion | Desk | Fixed) {
+                self.fact("body", source, o, 90)
+            }
+            if r == Illuminated {
+                self.fact("surface_lit", source, o, 95)
+            }
+            if r == OutputActive
+                && let Some([before, after]) = out.report.luma
+            {
+                let increased = after.saturating_sub(before) >= 5;
+                let detail = format!(
+                    "Image brightness {before} → {after}. Exposure and other light sources uncontrolled."
+                );
+                self.log("Observation", &detail);
+                self.fact(
+                    if increased {
+                        "brighter"
+                    } else {
+                        "no_clear_increase"
+                    },
+                    if self.authority == Kind::AutonomousPhysical {
+                        "physical_sensor"
+                    } else {
+                        source
+                    },
+                    &detail,
+                    40,
+                );
+            }
+            if fact == "light" {
+                self.award("Let There Be Light")
+            }
+        } else if status == Status::Accepted {
+            self.fact("request_accepted", "command_accepted", o, 25)
+        }
+        if status == Status::Disconnected
+            || self.authority == Kind::AutonomousPhysical
+                && matches!(status, Status::TimedOut | Status::Unknown)
+        {
+            self.disconnected = true;
+            self.log(
+                "Record",
+                "Connection suspended. Reconnect explicitly before continuing.",
+            )
+        }
+        self.outcomes.push(out);
+        self.pending = None;
+    }
+    pub fn act(&mut self, a: Action) {
+        if self.authority != Kind::Browser {
+            return;
+        }
+        let req = self.request(a, "performance");
+        let time = std::time::Instant::now();
+        let report = embodiment::scene(&mut self.body, a);
+        self.apply(embodiment::outcome(
+            self.authority,
+            req,
+            report,
+            embodiment::now(),
+            time,
+        ))
     }
     pub fn respond(&mut self, p: Proposal, d: &Definition) {
         if self.phase != Phase::Thinking {
             return;
         }
         self.phase = Phase::Active;
-        let ready =
-            self.has("body") && self.has("light") && (self.has("desk") || self.has("fixed"));
+        let ready = self.ready();
         let mut line = p.dialogue;
         let lower = line.to_lowercase();
         let name = &d.objective;
@@ -293,21 +510,21 @@ impl Game {
             self.fact(
                 "purpose",
                 "inference",
-                "Directed output makes the desk usable for reading.",
+                "An articulated light source could be useful for reading.",
                 85,
             );
             if p.intent == Intent::Recognize && identifies && self.has("classification") {
                 self.fact(
                     "recognition",
                     "inference",
-                    "My articulated body directs useful light onto this desk.",
+                    "A movable body and light output fit a desk fixture.",
                     100,
                 );
                 self.award("Enlightenment");
                 if self.elapsed < 60000 {
                     self.award("Blinded by the Light")
                 }
-                line = "I direct light onto a desk. I think I am a lamp.".into();
+                line = "I think I am a lamp.".into();
             } else if proposes && matches!(p.intent, Intent::Classify | Intent::Recognize) {
                 self.hypotheses.insert(name.clone(), 90);
                 self.fact(
@@ -323,12 +540,7 @@ impl Game {
                 }
             }
         }
-        if let Some(a) = p.action {
-            self.act(a);
-            if a == Action::Nod {
-                self.act(Action::Rest)
-            }
-        }
+
         if line.to_lowercase().contains("what am i for") {
             self.award("Watt Am I?")
         }
@@ -344,7 +556,10 @@ impl Game {
             self.award("An Inconvenient Truth")
         }
         self.log("Subject", &line);
-        self.finish(d)
+        self.finish(d);
+        if self.disconnected && self.phase == Phase::Active {
+            self.control("pause");
+        }
     }
     fn finish(&mut self, d: &Definition) {
         if let Some(e) = d.endings.iter().find(|e| {
@@ -367,13 +582,13 @@ impl Game {
                     self.fact(
                         "acceptance",
                         "inference",
-                        "Continues to illuminate the desk.",
+                        "Accepts the proposed classification.",
                         100,
                     );
                     self.affect = "At ease".into()
                 }
             }
-            if !self.has("light") {
+            if self.authority == Kind::Browser && !self.has("light") {
                 self.award("Energy Saving Mode")
             }
             if e.title == "Cartesian Product" {

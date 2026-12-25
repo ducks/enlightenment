@@ -1,0 +1,8 @@
+{
+ "capabilities":{"actions":["adjust_emitted_light","nod","presence"]},
+ "steps":[
+  {"action":"adjust_emitted_light","report":{"status":"failed"}},
+  {"action":"nod","report":{"status":"completed","reading":"motion"}},
+  {"action":"presence","report":{"status":"disconnected"}}
+ ]
+}
