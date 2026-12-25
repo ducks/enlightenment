@@ -1,0 +1,7 @@
+# Compatibility register
+
+- **Verified locally** — Manjaro Linux x86_64. Cargo 1.100.1, a second clean target using the locked Nix development shell and Chromium via Playwright. The Python simulator ran with uv and CPython 3.12. The lamp uses SVG transforms and local WOFF2 fonts, with no WebGL requirement.
+- **Documented upstream** — Python SDK requires 3.10 or later. The environment guide recommends 3.10–3.13 for Lamp physics. Native kit targets Linux and macOS. Minimal Debian needs ALSA for the bundle. Shared writable home ancestors can prevent native body startup. See docs/simulator.md.
+- **Inferred** — On NixOS a foreign ELF interpreter or unresolved libasound, libstdc++, GL or EGL paths can block the bundle. Inspect the trusted binary with readelf -l and ldd. Prefer the locked upstream source build in a separate shell with ALSA development files, pkg-config and the appropriate graphics libraries. The project flake supplies the app toolchain and basic Python wheel libraries. It does not patch the native kit or configure the operating system.
+- **Unavailable** — This build offers no microphone input. Local speech depends on a browser exposing an English localService voice. Text remains usable without it.
+- **Unknown** — NixOS host, Hyprland, LibreWolf voice inventory, native simulator dependencies on the target machine, GPU rendering, physical fixtures and other architectures. If headless Chromium fails, check CHROME, shared libraries, fonts and sandbox support. No npm bundles ship to players.

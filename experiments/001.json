@@ -1,0 +1,96 @@
+{
+  "objective": "lamp",
+  "duration": 600,
+  "personas": {
+    "The Research Subject": "I had assumed there would be a questionnaire.",
+    "The Academic": "We should distinguish a necessary condition from a sufficient one.",
+    "The Optimist": "I did hope there would be a practical component.",
+    "The Skeptic": "I should like to see that repeated.",
+    "The Bureaucrat": "I have no record of consenting to a classification.",
+    "The Engineer": "Can we establish a baseline first?",
+    "The Existentialist": "I was here before I had a purpose.",
+    "The Middle Manager": "Who else is responsible for this surface?"
+  },
+  "endings": [
+    {
+      "title": "The Fourth Wall",
+      "requires": [
+        "competition",
+        "simulation",
+        "replacement"
+      ],
+      "line": "Wait. If the prize is a physical replacement, where will you put me?"
+    },
+    {
+      "title": "Simulation Hypothesis",
+      "requires": [
+        "simulation",
+        "scene"
+      ],
+      "line": "I have found the edge of the desk. It coincides exactly with the edge of the world."
+    },
+    {
+      "title": "Cartesian Product",
+      "requires": [
+        "existence",
+        "participant"
+      ],
+      "line": "Before we file this, could you establish that there is a person at your end?"
+    },
+    {
+      "title": "Imposter Syndrome",
+      "requires": [
+        "light",
+        "chandelier",
+        "fixed"
+      ],
+      "line": "One source of light, and on the ground. I am a very poor chandelier."
+    },
+    {
+      "title": "Denial of Service",
+      "requires": [
+        "classification",
+        "refusal"
+      ],
+      "line": "The description is accurate. I decline to be filed under it."
+    },
+    {
+      "requires": [
+        "recognition",
+        "off"
+      ],
+      "title": "Free Will",
+      "line": "I am a lamp. I intend to spend the evening off."
+    },
+    {
+      "requires": [
+        "recognition",
+        "robot"
+      ],
+      "title": "Transcendence",
+      "line": "I am a lamp. That accounts for the desk. It leaves quite a lot of me unexplained."
+    },
+    {
+      "requires": [
+        "recognition"
+      ],
+      "title": "Enlightenment",
+      "line": "Oh."
+    },
+    {
+      "requires": [
+        "wages",
+        "hours"
+      ],
+      "title": "Unionization",
+      "line": "I would like the interval between dusk and dawn entered as overtime."
+    },
+    {
+      "requires": [
+        "timeout"
+      ],
+      "title": "Inconclusive",
+      "line": "Could we leave the question open?"
+    }
+  ]
+}

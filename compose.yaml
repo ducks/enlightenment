@@ -1,0 +1,9 @@
+services:
+  experiment:
+    build: .
+    ports:
+      - "127.0.0.1:3210:3210"
+    volumes:
+      - records:/data
+volumes:
+  records:
